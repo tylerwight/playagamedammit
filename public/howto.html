@@ -3,71 +3,56 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>LPAGD</title>
-  
+  <title>How it works · LPAGD</title>
   <link rel="icon" href="lpagd-favicon-color.png">
-
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300italic,700,700italic">
-
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/normalize/8.0.1/normalize.css">
-
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/milligram/1.4.1/milligram.css">
-  
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
-
   <link rel="stylesheet" href="styles.css">
-  
 </head>
-
-
 <body>
-  
-<div >
-  <header id='header'>
-    <span class ='nav-heading nav-brand' > <img src="lpagd-dark-high-resolution-logo-transparent.png" width="120"> </span>
-    <input type ='checkbox' class = 'menu-toggle' id ='menu-toggle'>
-   <nav class= 'header'>
-     <ul>
-       <li>
-         <a href = 'index.html'>Home </a>
-       </li>
-         <li>
-         <a href = 'howto.html'>About </a>
-         </li>
- 
-     </ul>
-   </nav>
-   <label for='menu-toggle' class='menu-nav-toggle'>
-     <span>  </span>
-   </label>
+  <header class="topbar">
+    <a href="/" class="brand"><img src="lpagd-dark-high-resolution-logo-transparent.png" alt="LPAGD"></a>
+    <nav><a href="/">Play</a><a href="howto.html">How it works</a></nav>
   </header>
-</div>
 
-  
-  <div class="Section container" style="padding-top: 100px;">
-    <h1 style="text-align: center;">What is this?</h1>
-    <p> If you're like me, you end up in calls with your friends asking each other if they want to play X or Y game and end up playing nothing instead.</p>
-    <p> This is a simple game I made to <b>MAKE</b> you choose a game to play. It's a game about playing games!!</p>
+  <main class="wrap wide prose">
+    <h1 class="title">What is this?</h1>
+    <p>If you're like me, you end up in calls with your friends asking each other if they want to play X or Y game and end up playing nothing instead.</p>
+    <p>This is a simple game I made to <b>MAKE</b> you choose a game to play. It's a game about playing games!!</p>
 
-
-    <h1 style="text-align: center;">How do I play?</h1>
+    <h2>How do I play?</h2>
     <ol>
-      <li>Ask your friends if they can spare you 20 minutes. Everyone can spare 20 minutes for a friend right?</li>
-      <li>Get everyone's Steam ID, you can use <a href="http://steamidfinder.com" target="_blank">Steam ID Finder</a>. The number you need is steamID64 (Dec)</li>
-      <li>Enter player IDs into the app and click submit. It will choose a game a random that you all own.</li>
-      <li>Click the steam store link to confirm how many players it supports. Click "No" to roll a new game (checking for number of players via steam API is unreliable and didn't want to miss any games).</li>
-      <li>One a valid game is chosen click "Yes" to start the timer</li>
-      <li>Everyone MUST play the game for the time limit at least. If everyone enjoys it, great you found a game. If not, then try again!</li>
+      <li>Ask your friends if they can spare you 20 minutes. Everyone can spare 20 minutes for a friend, right?</li>
+      <li>One person creates a lobby and shares the code (or the invite link).</li>
+      <li>Everyone joins the lobby on their own device and signs in with Steam. The lobby shows how many games you all own.</li>
+      <li>The host rolls a random game that everyone owns.</li>
+      <li>Everyone checks the store page and votes on whether the game supports your number of players. Votes are anonymous. If anyone votes <b>No</b>, a new game is rolled. (Steam's own player-count data isn't reliable enough, so you decide.)</li>
+      <li>When everyone votes <b>Yes</b>, the 20 minute timer starts. Everyone MUST play the game until the timer runs out.</li>
+      <li>When time is up, everyone votes again: play another 20 minutes, or move on? If even one person votes <b>No</b>, you move on to a new game.</li>
     </ol>
-  </div>
 
+    <h2 id="no-login">Playing without signing in</h2>
+    <p>Signing in with Steam is easiest, but it isn't required. On the join screen, open <b>Join without signing in</b> and either:</p>
+    <ul>
+      <li><b>Enter a Steam ID.</b> A SteamID64 (like <code>76561198100221418</code>), a profile URL, or a custom URL name all work. You can look one up on <a href="https://steamid.io/" target="_blank" rel="noopener">steamid.io</a>. The profile's <i>Game details</i> must be set to Public.</li>
+      <li><b>Paste a game list</b> (see below). Works even if your profile is private.</li>
+    </ul>
+    <p>Playing from one screen? The host can use <b>Add a player who isn't on their own device</b> in the lobby to add everyone else by Steam ID or game list. The host then votes for the whole group.</p>
+
+    <h2 id="offline">Getting your game list</h2>
+    <p>Steam only shares your games with other sites if your profile's <i>Game details</i> are public. If yours are private (or you get "no games found"), paste your list instead:</p>
+    <ol>
+      <li>Make sure you're signed in to the Steam store in your browser.</li>
+      <li>Open <a href="https://store.steampowered.com/dynamicstore/userdata/" target="_blank" rel="noopener">store.steampowered.com/dynamicstore/userdata/</a>. It's a page of text listing the app IDs you own.</li>
+      <li>Select all (<code>Ctrl+A</code> or <code>Cmd+A</code>), copy, and paste it into the game list box.</li>
+    </ol>
+    <p>You can also just type a list: one game name, Steam app ID, or store page link per line. Names are matched against everyone else's games, so they need to be spelled the same way Steam spells them.</p>
+    <p>Alternatively, you can make your game details public in Steam: open your profile, then <b>Edit Profile → Privacy Settings → Game details → Public</b>.</p>
+  </main>
 
   <footer>
-    <p style="text-align: right; margin-bottom: 0rem;">Made by Tyler 
-      <a href="https://github.com/tylerwight" target="_blank" style="text-decoration: none; color: #939393;">
-        <i class="fab fa-github"></i>
-      </a>
-    </p>
+    Made by Tyler
+    <a href="https://github.com/tylerwight" target="_blank" rel="noopener" aria-label="GitHub">
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+    </a>
   </footer>
 </body>
 </html>

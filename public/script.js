@@ -1,208 +1,372 @@
-let commonGames = []; 
-let timerInterval;
-let playerCount = 0;
-let randomGame = [];
+// Let's Play A Game Dammit - client
+// The server holds all lobby state and pushes it here (Server-Sent Events).
+// This file just renders that state and posts actions back.
 
-async function fetchGames() {
-  const steamId = document.getElementById('steamId').value;
-  const gameAreaUpper = document.getElementById('gameAreaUpper');
-  gameAreaUpper.innerHTML = 'Loading...';
+const $ = sel => document.querySelector(sel);
+const $$ = sel => document.querySelectorAll(sel);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-  try {
-    const response = await fetch(`/games/${steamId}`);
-    const games = await response.json();
+// One id per browser tab: it is how the server knows which player you are.
+const clientId = sessionStorage.getItem('lpagd.clientId') ||
+  (crypto.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36));
+sessionStorage.setItem('lpagd.clientId', clientId);
 
-    if (games.length > 0) {
-      gameAreaUpper.innerHTML = '<ul>' + games.map(game => `<li>${game.name}</li>`).join('') + '</ul>';
-    } else {
-      gameAreaUpper.innerHTML = 'No games found or Steam ID is private.';
-    }
-  } catch (error) {
-    gameAreaUpper.innerHTML = 'Error fetching games. Please check the Steam ID and try again.';
-    console.error(error);
-  }
+let me = null;          // signed-in Steam user, or null
+let lobbyCode = null;
+let state = null;       // latest lobby state from the server
+let events = null;      // EventSource
+let clockOffset = 0;    // server time minus local time
+let autoJoinTried = false;
+let lastNoticeId = null;
+
+/* ---------------- Helpers ---------------- */
+
+async function api(url, body) {
+  const res = await fetch(url, body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId, ...body }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { code: data.code });
+  return data;
 }
 
+const act = (action, body = {}) =>
+  api(`/api/lobbies/${lobbyCode}/${action}`, body).catch(err => { toast(err.message); throw err; });
 
-
-function savePlayerInputs(playerCount) {
-  for (let i = 1; i <= playerCount; i++) {
-    const steamId = document.getElementById(`steamId${i}`).value;
-    localStorage.setItem(`steamId${i}`, steamId);
-  }
+function show(id) {
+  for (const s of $$('main > section')) s.hidden = s.id !== id;
 }
 
-function populatePlayerInputs(playerCount) {
-  for (let i = 1; i <= playerCount; i++) {
-    const savedSteamId = localStorage.getItem(`steamId${i}`);
-    if (savedSteamId) {
-      document.getElementById(`steamId${i}`).value = savedSteamId;
-    }
-  }
+let toastTimer;
+function toast(text) {
+  const el = $('#toast');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 4000);
 }
 
+const avatar = m => m.avatar
+  ? `<img class="avatar" src="${esc(m.avatar)}" alt="">`
+  : `<span class="avatar">${esc((m.name || '?')[0].toUpperCase())}</span>`;
 
-function generateInputFields() {
-  playerCount = document.getElementById('playerCount').value;
-  const steamIdInputs = document.getElementById('steamIdInputs');
-  steamIdInputs.innerHTML = ''; // Clear any existing inputs
-  const formGroup = document.querySelector('.form-group');
+const fmtTime = ms => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
 
-
-  if (playerCount <= 0 || playerCount > 5) {
-    steamIdInputs.innerHTML = '<p>Please enter a valid number of players. 1-4</p>';
-    return;
-  }
-
-  for (let i = 1; i <= playerCount; i++) {
-    steamIdInputs.innerHTML += `
-      <div class="form-group">
-        <label for="steamId${i}">Enter Steam ID for Player ${i}:</label>
-        <input type="text" id="steamId${i}" placeholder="Steam ID for Player ${i}">
-      </div>`;
-  }
-
-  steamIdInputs.innerHTML += `<button onclick="fetchGamesForAllPlayers(${playerCount})">Fetch Games</button>`;
-  formGroup.style.display = 'none';
-
-  populatePlayerInputs(playerCount);
+// Remember Steam IDs typed before, offered as suggestions next time
+const savedIds = () => JSON.parse(localStorage.getItem('lpagd.steamIds') || '[]');
+function saveId(id) {
+  const ids = [id, ...savedIds().filter(x => x !== id)].slice(0, 10);
+  localStorage.setItem('lpagd.steamIds', JSON.stringify(ids));
+  renderSavedIds();
+}
+function renderSavedIds() {
+  $('#savedIds').innerHTML = savedIds().map(id => `<option value="${esc(id)}">`).join('');
 }
 
+/* ---------------- Player form (no-login join / add local player) ---------------- */
 
-async function fetchGamesForAllPlayers(playerCount) {
-  savePlayerInputs(playerCount); 
-  const gameAreaUpper = document.getElementById('gameAreaUpper');
-  const steamIdInputs = document.querySelector('#steamIdInputs');
-  
-  gameAreaUpper.innerHTML = 'Loading...';
+function mountPlayerForm(slot, { submitLabel, onSubmit }) {
+  const form = $('#playerFormTpl').content.firstElementChild.cloneNode(true);
+  form.querySelector('button[type=submit]').textContent = submitLabel;
+  const error = form.querySelector('.error');
 
-  let playerGames = [];
-  let errorOccurred = false;
+  form.addEventListener('change', e => {
+    if (e.target.name !== 'src') return;
+    form.querySelectorAll('[data-src]').forEach(el => { el.hidden = el.dataset.src !== e.target.value; });
+  });
 
-  for (let i = 1; i <= playerCount; i++) {
-    const steamId = document.getElementById(`steamId${i}`).value;
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const src = form.src.value;
+    const body = { name: form.name.value.trim() };
+    if (src === 'steamId') body.steamId = form.steamId.value.trim();
+    else body.list = form.list.value;
+    if (!body.steamId && !body.list) { error.textContent = 'Enter a Steam ID or paste a game list.'; return; }
 
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    error.textContent = '';
     try {
-      const response = await fetch(`/games/${steamId}`);
-      const games = await response.json();
-
-      if (games.length > 0) {
-        const gameData = games.map(game => ({
-          name: game.name,
-          appid: game.appid
-        }));
-        playerGames.push(gameData);
-      } else {
-        gameAreaUpper.innerHTML = `<h3>Player ${i} Games:</h3><p>No games found or Steam ID is private.</p>`;
-        return; 
-      }
-    } catch (error) {
-      console.error(`Error fetching games for player ${i}:`, error);
-      errorOccurred = true;
-      gameAreaUpper.innerHTML = `<h3>Player ${i} Games:</h3><p>Error fetching games. Please check the Steam ID and try again.</p>`;
-      return; 
+      await onSubmit(body);
+      if (body.steamId) saveId(body.steamId);
+      form.reset();
+      form.querySelectorAll('[data-src]').forEach(el => { el.hidden = el.dataset.src !== 'steamId'; });
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      button.disabled = false;
     }
+  });
+
+  slot.replaceChildren(form);
+  return form;
+}
+
+/* ---------------- Home ---------------- */
+
+function renderAccount() {
+  $('#account').innerHTML = me
+    ? `<div class="account">${avatar(me)}<div><div class="muted small">Signed in as</div><b>${esc(me.name)}</b></div>
+       <a class="btn link" href="/auth/logout">Sign out</a></div>`
+    : `<a class="btn steam block" href="/auth/steam?next=${encodeURIComponent(location.pathname + location.search)}">Sign in with Steam</a>
+       <p class="muted small center">Recommended. No need to look up your Steam ID.</p>`;
+}
+
+function goHome(message) {
+  events?.close();
+  events = null;
+  state = null;
+  lobbyCode = null;
+  document.title = 'LPAGD';
+  if (location.pathname + location.search !== '/') history.pushState(null, '', '/');
+  renderAccount();
+  $('#homeError').textContent = message || '';
+  show('home');
+}
+
+$('#createBtn').addEventListener('click', async () => {
+  try {
+    const { code } = await api('/api/lobbies', {});
+    openLobby(code);
+  } catch (err) {
+    $('#homeError').textContent = err.message;
+  }
+});
+
+$('#joinForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const code = $('#joinCode').value.trim().toUpperCase();
+  if (code) openLobby(code);
+});
+
+/* ---------------- Lobby connection ---------------- */
+
+async function openLobby(code) {
+  code = code.toUpperCase();
+  try {
+    await api(`/api/lobbies/${encodeURIComponent(code)}`);
+  } catch (err) {
+    return goHome(err.message);
+  }
+  lobbyCode = code;
+  autoJoinTried = false;
+  if (new URLSearchParams(location.search).get('lobby') !== code) history.pushState(null, '', `/?lobby=${code}`);
+  connect();
+}
+
+function connect() {
+  events?.close();
+  events = new EventSource(`/api/lobbies/${lobbyCode}/events?clientId=${encodeURIComponent(clientId)}`);
+  events.onmessage = e => {
+    const next = JSON.parse(e.data);
+    clockOffset = next.now - Date.now();
+    const prev = state;
+    state = next;
+    render(prev);
+  };
+  events.onerror = () => {
+    if (events.readyState !== EventSource.CLOSED) return; // the browser is already retrying
+    // The server refused the stream: the lobby may be gone (e.g. after a server restart)
+    api(`/api/lobbies/${lobbyCode}`)
+      .then(() => setTimeout(connect, 2000))
+      .catch(() => goHome('That lobby has closed.'));
+  };
+}
+
+async function leave() {
+  await act('leave').catch(() => {});
+  goHome();
+}
+$('#leaveBtn').addEventListener('click', leave);
+$('#leaveBtn2').addEventListener('click', leave);
+
+$('#copyBtn').addEventListener('click', async () => {
+  const link = `${location.origin}/?lobby=${lobbyCode}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('Invite link copied');
+  } catch {
+    prompt('Copy this link:', link);
+  }
+});
+
+// Buttons with data-act="action" (votes, start, reroll...) post that action
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (el) {
+    const { act: action, yes, member } = el.dataset;
+    act(action, { yes: yes === undefined ? undefined : yes === 'true', memberId: member }).catch(() => {});
+  }
+  if (e.target.closest('[data-nav=home]')) goHome();
+});
+
+/* ---------------- Rendering ---------------- */
+
+function render(prev) {
+  document.body.classList.toggle('is-host', state.isHost);
+  $$('.lobby-code-inline').forEach(el => { el.textContent = state.code; });
+
+  if (state.notice && state.notice.id !== lastNoticeId) {
+    lastNoticeId = state.notice.id;
+    if (prev) toast(state.notice.text);
   }
 
-  if (errorOccurred) {
-    return;
-  }
+  if (!state.you) return renderJoin(prev);
+  if (state.phase === 'lobby') return renderLobby();
+  renderGame(prev);
+}
 
-  commonGames = playerGames.reduce((common, games) => 
-    common.filter(game => games.some(g => g.name === game.name && g.appid === game.appid))
-  ).sort((a, b) => a.name.localeCompare(b.name));
+function renderJoin(prev) {
+  // You were in this lobby and got removed (or timed out)
+  if (prev?.you) toast('You are no longer in the lobby.');
 
-  if (commonGames.length > 0) {
-    steamIdInputs.style.display = 'none';
-    startGame();
-    
+  if (me) {
+    $('#joinMain').innerHTML = `<div class="account">${avatar(me)}<b>${esc(me.name)}</b></div>
+      <button class="btn primary block" id="joinSteamBtn">Join as ${esc(me.name)}</button>
+      <p class="error" id="joinError"></p>`;
+    $('#joinSteamBtn').onclick = joinWithSteam;
+    if (!autoJoinTried) { autoJoinTried = true; joinWithSteam(); }
   } else {
-    gameAreaUpper.innerHTML = '<p>No games are owned by all players.</p>';
+    $('#joinMain').innerHTML = `<a class="btn steam block" href="/auth/steam?next=${encodeURIComponent('/?lobby=' + state.code)}">Sign in with Steam</a>
+      <p class="muted small center">You'll come straight back here.</p>`;
+  }
+  if (!$('#joinAlt .player-form')) {
+    mountPlayerForm($('#joinAlt .slot'), { submitLabel: 'Join', onSubmit: body => api(`/api/lobbies/${lobbyCode}/join`, body) });
+  }
+  $('#joinAlt summary').textContent = me ? 'Use a different Steam ID or a game list' : 'Join without signing in';
+  show('join');
+}
+
+async function joinWithSteam() {
+  const button = $('#joinSteamBtn');
+  button.disabled = true;
+  try {
+    await api(`/api/lobbies/${lobbyCode}/join`, {});
+  } catch (err) {
+    $('#joinError').textContent = err.message;
+    if (err.code === 'private') {
+      // Library is private: offer the paste-a-list option right away
+      $('#joinAlt').open = true;
+      $('#joinAlt input[value=list]').click();
+    }
+  } finally {
+    button.disabled = false;
   }
 }
 
-
-function startGame(){
-  const gameAreaUpper = document.getElementById('gameAreaUpper');
-  const gameAreaLower = document.getElementById('gameAreaLower');
-  const gameAreaButtons = document.getElementById('gameAreaButtons');
-
-  
-  gameAreaUpper.innerHTML = '<h3> YOU ROLLED </h3>';
-  displayRandomGame();
-  gameAreaLower.innerHTML = `<h3> Does this game support ${playerCount} players?`;
-  gameAreaButtons.innerHTML = `<button onclick="startTimer()">Yes</button><button onclick="displayRandomGame()">No</button>`;
+function memberItem(m, removable) {
+  const tags = [
+    m.host && '<span class="tag">host</span>',
+    m.id === state.you && '<span class="tag you">you</span>',
+    m.local && '<span class="tag">local</span>',
+    !m.online && '<span class="tag off">reconnecting…</span>',
+  ].filter(Boolean).join('');
+  return `<li>${avatar(m)}<div class="who"><b>${esc(m.name)}</b>${tags}<div class="muted small">${m.gameCount.toLocaleString()} games</div></div>
+    ${removable && m.id !== state.you ? `<button class="icon-btn" data-act="remove" data-member="${esc(m.id)}" title="Remove">✕</button>` : ''}</li>`;
 }
 
-function displayRandomGame() {
-  const chosenGame = document.getElementById('chosenGame');
-  
-  randomGame = commonGames[Math.floor(Math.random() * commonGames.length)];
-  
-  const steamStoreUrl = `https://store.steampowered.com/app/${randomGame.appid}`;
-  
-  chosenGame.innerHTML = `
-    <p><h2 style="text-align: center;">${randomGame.name}</h2></p>
-    <p style="text-align: center;"><a href="${steamStoreUrl}" target="_blank" style="text-align: center;">Steam Store Page</a></p>
-  `;
-  
+function renderLobby() {
+  const n = state.members.length;
+  $('#playerCount').textContent = `(${n})`;
+  $('#players').innerHTML = state.members.map(m => memberItem(m, state.isHost)).join('');
+  $('#commonInfo').innerHTML = n < 2
+    ? `<b>${state.commonCount.toLocaleString()}</b> games<span class="muted small">Invite friends with the code above</span>`
+    : `<b>${state.commonCount.toLocaleString()}</b> games everyone owns`;
+  $('[data-act=start]').disabled = !state.commonCount;
+
+  if (!$('#addLocal .player-form')) {
+    mountPlayerForm($('#addLocal .slot'), {
+      submitLabel: 'Add player',
+      onSubmit: body => api(`/api/lobbies/${lobbyCode}/local`, body),
+    });
+  }
+  document.title = `Lobby ${state.code} · LPAGD`;
+  show('lobby');
 }
 
+function renderGame(prev) {
+  const { game, phase, votes } = state;
+  const n = state.members.length;
+  $('#gamePlayers').textContent = `${n} player${n === 1 ? '' : 's'}`;
+  $('#gameMembers').innerHTML = state.members.map(m =>
+    `<li title="${esc(m.name)}">${avatar(m)}<span>${esc(m.name)}</span></li>`).join('');
 
-function startTimer() {
-  const gameAreaUpper = document.getElementById('gameAreaUpper');
-  const gameAreaLower = document.getElementById('gameAreaLower');
-  const gameAreaButtons = document.getElementById('gameAreaButtons');
-
-  gameAreaUpper.innerHTML = '<h3> Everyone play: </h3>';
-  gameAreaLower.innerHTML = `<h3> for 20 minutes </h3>`;
-  gameAreaLower.innerHTML += `<div id="timerDisplay"></div>`;
-  gameAreaButtons.innerHTML = '';
-  const timerDisplay = document.getElementById('timerDisplay');
-
-
-
-  let timeInSeconds = 20 * 60; //20 minutes
-
-  clearInterval(timerInterval);
-
-  timerInterval = setInterval(() => {
-    if (timeInSeconds > 0) {
-      const minutes = Math.floor(timeInSeconds / 60);
-      const seconds = timeInSeconds % 60;
-
-      timerDisplay.innerHTML = `<h1 style="text-align: center; font-size: 100px">Time left:<p> ${minutes}:${seconds < 10 ? '0' : ''}${seconds}</p></h1>`;
-      
-      timeInSeconds--;
-    } else {
-      // Timer has finished
-      clearInterval(timerInterval);
-      
-      restartGame();
-      alarmSound.play();
+  $('#gameCard').hidden = !game;
+  if (game) {
+    const img = game.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${game.appid}/header.jpg` : '';
+    if ($('#gameImg').dataset.src !== img) {
+      $('#gameImg').dataset.src = img;
+      $('#gameImg').hidden = !img;
+      if (img) $('#gameImg').src = img;
     }
-  }, 1000);
+    $('#gameName').textContent = game.name || `App ${game.appid}`;
+    $('#gameLink').href = game.appid
+      ? `https://store.steampowered.com/app/${game.appid}`
+      : `https://store.steampowered.com/search/?term=${encodeURIComponent(game.name)}`;
+    $('#gameLink').hidden = false;
+  }
+
+  const tally = `<p class="tally">${votes.yes} of ${votes.needed} voted yes</p>`;
+  const voteButtons = votes.mine
+    ? `<p class="muted">You voted yes. Waiting for everyone else…</p>`
+    : `<div class="vote"><button class="btn primary big" data-act="vote" data-yes="true">Yes</button>
+       <button class="btn ghost big" data-act="vote" data-yes="false">No</button></div>`;
+
+  let html = '';
+  if (phase === 'roll') {
+    html = `<h3>Does this game support ${n} player${n === 1 ? '' : 's'}?</h3>
+      <p class="muted small">Check the store page. One "no" rolls a new game. Votes are anonymous.</p>
+      ${voteButtons}${tally}`;
+  } else if (phase === 'play') {
+    html = `<p class="eyebrow">${state.round > 1 ? `Round ${state.round} · ` : ''}Everyone play for ${state.playMinutes} minutes</p>
+      <div class="timer" id="timer">${fmtTime(state.endsAt - Date.now() - clockOffset)}</div>
+      <p class="muted small">You'll vote on whether to keep going when the timer runs out.</p>`;
+  } else if (phase === 'continue') {
+    html = `<h3>Time's up!</h3>
+      <p class="muted small">Play another ${state.playMinutes} minutes? One "no" moves on to a new game. Votes are anonymous.</p>
+      ${voteButtons}${tally}`;
+  } else if (phase === 'empty') {
+    html = `<h3>That's every game you all own.</h3>
+      <p class="muted">Nothing left to roll.</p>
+      <button class="btn primary host-only" data-act="start">Start over</button>`;
+  }
+  $('#phaseBox').innerHTML = html;
+
+  if (prev?.phase === 'play' && phase === 'continue') {
+    $('#alarmSound').play().catch(() => {});
+  }
+  if (phase !== 'play') document.title = `${game?.name || 'Lobby ' + state.code} · LPAGD`;
+  show('game');
 }
 
+// Countdown tick
+setInterval(() => {
+  if (state?.phase !== 'play') return;
+  const left = fmtTime(state.endsAt - Date.now() - clockOffset);
+  const el = $('#timer');
+  if (el) el.textContent = left;
+  document.title = `${left} · ${state.game?.name || 'LPAGD'}`;
+}, 250);
 
-function restartGame(){
-  const timerDisplay = document.getElementById('timerDisplay');
-  let timeInSeconds = 10
+/* ---------------- Start ---------------- */
 
-  clearInterval(timerInterval);
-
-  timerInterval = setInterval(() => {
-    if (timeInSeconds > 0) {
-      const minutes = Math.floor(timeInSeconds / 60);
-      const seconds = timeInSeconds % 60;
-      timerDisplay.innerHTML = `<h1 style="text-align: center; font-size: 100px">Time's up!</h1>`;
-      timerDisplay.innerHTML += `<h1 style="text-align: center; font-size: 100px">New game in:<p> ${minutes}:${seconds < 10 ? '0' : ''}${seconds}</p></h1>`;
-      
-      timeInSeconds--;
-    } else {
-      // Timer has finished
-      clearInterval(timerInterval);
-      startGame();
-    }
-  }, 1000);
+async function init() {
+  renderSavedIds();
+  me = await api('/api/me').catch(() => null);
+  const params = new URLSearchParams(location.search);
+  if (params.get('login') === 'failed') toast('Steam sign-in failed. Please try again.');
+  const code = params.get('lobby');
+  if (code) openLobby(code);
+  else goHome();
 }
+
+window.addEventListener('popstate', () => {
+  const code = new URLSearchParams(location.search).get('lobby');
+  if (code && code !== lobbyCode) openLobby(code);
+  else if (!code && lobbyCode) goHome();
+});
+
+init();

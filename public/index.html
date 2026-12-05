@@ -4,75 +4,131 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>LPAGD</title>
-  
   <link rel="icon" href="lpagd-favicon-color.png">
-
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300italic,700,700italic">
-
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/normalize/8.0.1/normalize.css">
-
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/milligram/1.4.1/milligram.css">
-  
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
-
   <link rel="stylesheet" href="styles.css">
-  
 </head>
-
-
 <body>
-<div >
-  <header id='header'>
-    <span class ='nav-heading nav-brand' > <img src="lpagd-dark-high-resolution-logo-transparent.png" width="120"> </span>
-    <input type ='checkbox' class = 'menu-toggle' id ='menu-toggle'>
-   <nav class= 'header'>
-     <ul>
-       <li>
-         <a href = 'index.html'>Home </a>
-       </li>
-         <li>
-         <a href = 'howto.html'>About </a>
-         </li>
- 
-     </ul>
-   </nav>
-   <label for='menu-toggle' class='menu-nav-toggle'>
-     <span>  </span>
-   </label>
+  <header class="topbar">
+    <a href="/" class="brand"><img src="lpagd-dark-high-resolution-logo-transparent.png" alt="LPAGD"></a>
+    <nav><a href="/">Play</a><a href="howto.html">How it works</a></nav>
   </header>
-</div>
 
-  <audio id="alarmSound" src="short_alarm.wav" preload="auto"></audio>
-  <div class="container" style="padding-top: 100px;">
-    <h1 style="text-align: center;">Let's Play a Game Dammit</h1>
+  <main class="wrap">
+    <!-- Home: create or join a lobby -->
+    <section id="home" hidden>
+      <h1 class="title">Let's Play a Game Dammit</h1>
+      <p class="lead">Can't decide what to play? Get everyone into a lobby, roll a game you all own, and play it for 20 minutes. No arguing.</p>
 
+      <div class="card" id="account"></div>
 
-    <div class="form-group">
-      <label for="playerCount">Enter Number of Players:</label>
-      <input type="number" id="playerCount" min="1" placeholder="Number of Players">
-      <button onclick="generateInputFields()">Submit</button>
-    </div>
+      <div class="card">
+        <button id="createBtn" class="btn primary block">Create a lobby</button>
+        <div class="divider"><span>or join one</span></div>
+        <form id="joinForm" class="row">
+          <input id="joinCode" placeholder="Lobby code" maxlength="5" autocomplete="off" spellcheck="false">
+          <button class="btn">Join</button>
+        </form>
+        <p class="error" id="homeError"></p>
+      </div>
 
+      <p class="hint">No Steam login? You can join with a Steam ID or a pasted game list instead. <a href="howto.html#no-login">How?</a></p>
+    </section>
 
-    <div id="steamIdInputs"></div>
+    <!-- Join: shown when you open a lobby you are not in yet -->
+    <section id="join" hidden>
+      <div class="card">
+        <p class="eyebrow">Lobby <b class="lobby-code-inline"></b></p>
+        <h2>Join the lobby</h2>
+        <div id="joinMain"></div>
+        <details id="joinAlt">
+          <summary>Join without signing in</summary>
+          <div class="slot"></div>
+        </details>
+      </div>
+      <button class="btn link" data-nav="home">← Back</button>
+    </section>
 
+    <!-- Lobby: waiting room -->
+    <section id="lobby" hidden>
+      <div class="card">
+        <div class="lobby-head">
+          <div>
+            <p class="eyebrow">Lobby code</p>
+            <div class="code lobby-code-inline"></div>
+          </div>
+          <button class="btn ghost" id="copyBtn">Copy invite link</button>
+        </div>
+        <h3>Players <span class="muted" id="playerCount"></span></h3>
+        <ul class="players" id="players"></ul>
+        <details id="addLocal" class="host-only">
+          <summary>+ Add a player who isn't on their own device</summary>
+          <p class="muted small">They won't vote; the host votes for them. Handy for playing from one screen.</p>
+          <div class="slot"></div>
+        </details>
+      </div>
 
-    <div id="gameAreaUpper"></div>
-    <div id="chosenGame"></div>
-    <div id="gameAreaLower"></div>
-    <div id="gameAreaButtons"></div>
+      <div class="card center">
+        <p id="commonInfo" class="big-stat"></p>
+        <button class="btn primary big host-only" data-act="start">Roll a game</button>
+        <p class="muted guest-only">Waiting for the host to roll a game…</p>
+      </div>
+      <button class="btn link danger" id="leaveBtn">Leave lobby</button>
+    </section>
 
-  </div>
+    <!-- Game: rolled game, voting and timer -->
+    <section id="game" hidden>
+      <div class="game-bar">
+        <span class="eyebrow">Lobby <b class="lobby-code-inline"></b> · <span id="gamePlayers"></span></span>
+        <span class="host-only">
+          <button class="btn small ghost" data-act="reroll">Reroll</button>
+          <button class="btn small ghost" data-act="lobby">Back to lobby</button>
+        </span>
+      </div>
+      <div class="card game-card" id="gameCard">
+        <img id="gameImg" alt="">
+        <div class="game-info">
+          <h2 id="gameName"></h2>
+          <a id="gameLink" target="_blank" rel="noopener">Steam store page ↗</a>
+        </div>
+      </div>
+      <div class="card center" id="phaseBox"></div>
+      <ul class="players compact" id="gameMembers"></ul>
+      <button class="btn link danger" id="leaveBtn2">Leave lobby</button>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
 
   <footer>
-    <p style="text-align: right; margin-bottom: 0rem;">Made by Tyler 
-      <a href="https://github.com/tylerwight" target="_blank" style="text-decoration: none; color: #939393;">
-        <i class="fab fa-github"></i>
-      </a>
-    </p>
+    Made by Tyler
+    <a href="https://github.com/tylerwight" target="_blank" rel="noopener" aria-label="GitHub">
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+    </a>
   </footer>
 
+  <!-- Form for joining without Steam login (also used by the host to add a local player) -->
+  <template id="playerFormTpl">
+    <form class="player-form">
+      <label>Name <input name="name" placeholder="Optional, uses your Steam name if blank" maxlength="32"></label>
+      <div class="seg">
+        <label><input type="radio" name="src" value="steamId" checked><span>Steam ID</span></label>
+        <label><input type="radio" name="src" value="list"><span>Paste game list</span></label>
+      </div>
+      <div data-src="steamId">
+        <input name="steamId" list="savedIds" placeholder="SteamID64, profile URL or custom URL name" autocomplete="off">
+        <small>The profile's game details must be public. Not sure what to enter? Look it up on <a href="https://steamid.io/" target="_blank" rel="noopener">steamid.io</a>.</small>
+      </div>
+      <div data-src="list" hidden>
+        <textarea name="list" rows="5" placeholder="Paste your game list here"></textarea>
+        <small>Easiest way: while signed in to Steam in this browser, open <a href="https://store.steampowered.com/dynamicstore/userdata/" target="_blank" rel="noopener">this Steam page</a>, select all (Ctrl+A), copy, and paste it here. You can also type game names or app IDs, one per line. <a href="howto.html#offline" target="_blank">More info</a></small>
+      </div>
+      <button class="btn primary" type="submit">Join</button>
+      <p class="error"></p>
+    </form>
+  </template>
+  <datalist id="savedIds"></datalist>
 
+  <audio id="alarmSound" src="short_alarm.wav" preload="auto"></audio>
   <script src="script.js"></script>
 </body>
 </html>
