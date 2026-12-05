@@ -78,12 +78,13 @@
     <!-- Game: rolled game, voting and timer -->
     <section id="game" hidden>
       <div class="game-bar">
-        <span class="eyebrow">Lobby <b class="lobby-code-inline"></b> · <span id="gamePlayers"></span></span>
+        <span class="eyebrow">Lobby <b class="lobby-code-inline"></b> · <span id="gamePlayers"></span> · <span id="vetoStatus"></span></span>
         <span class="host-only">
           <button class="btn small ghost" data-act="reroll">Reroll</button>
           <button class="btn small ghost" data-act="lobby">Back to lobby</button>
         </span>
       </div>
+      <div class="banner" id="noticeBanner" hidden></div>
       <div class="card game-card" id="gameCard">
         <img id="gameImg" alt="">
         <div class="game-info">

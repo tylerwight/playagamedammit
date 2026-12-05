@@ -193,10 +193,11 @@ $('#copyBtn').addEventListener('click', async () => {
   }
 });
 
-// Buttons with data-act="action" (votes, start, reroll...) post that action
+// Buttons with data-act="action" (votes, start, reroll...) post that action.
+// data-confirm="question" asks first.
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
-  if (el) {
+  if (el && (!el.dataset.confirm || confirm(el.dataset.confirm))) {
     const { act: action, yes, member } = el.dataset;
     act(action, { yes: yes === undefined ? undefined : yes === 'true', memberId: member }).catch(() => {});
   }
@@ -208,11 +209,6 @@ document.addEventListener('click', e => {
 function render(prev) {
   document.body.classList.toggle('is-host', state.isHost);
   $$('.lobby-code-inline').forEach(el => { el.textContent = state.code; });
-
-  if (state.notice && state.notice.id !== lastNoticeId) {
-    lastNoticeId = state.notice.id;
-    if (prev) toast(state.notice.text);
-  }
 
   if (!state.you) return renderJoin(prev);
   if (state.phase === 'lobby') return renderLobby();
@@ -291,6 +287,23 @@ function renderGame(prev) {
   const { game, phase, votes } = state;
   const n = state.members.length;
   $('#gamePlayers').textContent = `${n} player${n === 1 ? '' : 's'}`;
+  const { veto } = state;
+  $('#vetoStatus').textContent = !veto ? ''
+    : veto.available ? 'Your veto: ready'
+    : `Your veto: back in ${veto.gamesLeft} game${veto.gamesLeft === 1 ? '' : 's'}`;
+  $('#vetoStatus').classList.toggle('ready', !!veto?.available);
+
+  // Things everyone should see: a veto, a "no" vote, a host reroll
+  const banner = $('#noticeBanner');
+  banner.hidden = !state.notice;
+  if (state.notice && state.notice.id !== lastNoticeId) {
+    lastNoticeId = state.notice.id;
+    banner.textContent = state.notice.text;
+    banner.classList.remove('flash');
+    void banner.offsetWidth; // restart the animation
+    banner.classList.add('flash');
+  }
+
   $('#gameMembers').innerHTML = state.members.map(m =>
     `<li title="${esc(m.name)}">${avatar(m)}<span>${esc(m.name)}</span></li>`).join('');
 
@@ -320,6 +333,22 @@ function renderGame(prev) {
     html = `<h3>Does this game support ${n} player${n === 1 ? '' : 's'}?</h3>
       <p class="muted small">Check the store page. One "no" rolls a new game. Votes are anonymous.</p>
       ${voteButtons}${tally}`;
+  } else if (phase === 'veto') {
+    let choice;
+    if (votes.mine) {
+      choice = `<p class="muted">Waiting for everyone else…</p>`;
+    } else if (veto?.available) {
+      choice = `<div class="vote"><button class="btn veto big" data-act="veto"
+          data-confirm="Use your veto on this game? You get it back after ${state.vetoRecharge} fully played games.">Veto it</button>
+        <button class="btn primary big" data-act="vote" data-yes="true">Let's play</button></div>`;
+    } else {
+      // Players without a veto get the same prompt, so nobody can tell who has one
+      choice = `<p class="muted small">You don't have a veto right now (back in ${veto?.gamesLeft ?? '?'} game${veto?.gamesLeft === 1 ? '' : 's'}).</p>
+        <div class="vote"><button class="btn primary big" data-act="vote" data-yes="true">Let's play</button></div>`;
+    }
+    html = `<h3>Last chance: veto this game?</h3>
+      <p class="muted small">Everyone has 1 veto. It's anonymous and skips this game. It comes back after ${state.vetoRecharge} fully played games.</p>
+      ${choice}<p class="tally">${votes.yes} of ${votes.needed} ready</p>`;
   } else if (phase === 'play') {
     html = `<p class="eyebrow">${state.round > 1 ? `Round ${state.round} · ` : ''}Everyone play for ${state.playMinutes} minutes</p>
       <div class="timer" id="timer">${fmtTime(state.endsAt - Date.now() - clockOffset)}</div>

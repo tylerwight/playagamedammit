@@ -119,6 +119,8 @@ footer a:hover { color: var(--text); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.primary:hover { background: var(--accent-hover); }
 .btn.ghost { background: transparent; }
+.btn.veto { background: transparent; border-color: var(--danger); color: var(--danger); }
+.btn.veto:hover { background: rgba(224, 108, 117, 0.12); }
 .btn.link { background: none; border: none; color: var(--muted); padding: 0.4rem 0; font-weight: 500; }
 .btn.link:hover { color: var(--text); }
 .btn.link.danger:hover { color: var(--danger); }
@@ -277,6 +279,18 @@ details[open] summary { margin-bottom: 1rem; }
 
 .vote { display: flex; gap: 0.8rem; justify-content: center; margin: 1.2rem 0 0.8rem; }
 .vote .btn { min-width: 120px; }
+#vetoStatus.ready { color: var(--accent-hover); }
+.banner {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 0.6rem 1rem;
+  margin-bottom: 0.8rem;
+  text-align: center;
+  font-weight: 600;
+}
+.banner.flash { animation: flash 0.8s ease-out; }
+@keyframes flash { from { background: var(--accent); } }
 .tally { color: var(--muted); font-size: 0.85rem; margin: 0; }
 .timer {
   font-size: clamp(4rem, 18vw, 6.5rem);

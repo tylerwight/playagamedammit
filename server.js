@@ -29,6 +29,7 @@ const SESSION_SECRET = process.env.SESSION_SECRET ||
   crypto.createHash('sha256').update('lpagd:' + (STEAM_API_KEY || crypto.randomUUID())).digest('hex');
 const PLAY_MS = (Number(process.env.PLAY_MINUTES) || 20) * 60 * 1000;
 const MAX_PLAYERS = 16;
+const VETO_RECHARGE_GAMES = 4;      // fully played games before a used veto comes back
 const LEAVE_GRACE_MS = 90 * 1000;    // how long a disconnected player keeps their seat
 const LOBBY_IDLE_MS = 60 * 60 * 1000; // empty lobbies are deleted after this
 
@@ -204,6 +205,7 @@ function view(lobby, clientId) {
     phase: lobby.phase,
     now: Date.now(),
     playMinutes: PLAY_MS / 60000,
+    vetoRecharge: VETO_RECHARGE_GAMES,
     you: me?.id || null,
     isHost: lobby.hostClientId === clientId,
     members: lobby.members.map(m => ({
@@ -216,6 +218,8 @@ function view(lobby, clientId) {
     endsAt: lobby.endsAt,
     round: lobby.round,
     votes: { yes: lobby.votes.size, needed: voters(lobby).length, mine: lobby.votes.has(clientId) },
+    // Only you see your own veto status, so nobody can work out who used theirs
+    veto: me && !me.local ? { available: me.veto, gamesLeft: VETO_RECHARGE_GAMES - me.vetoGames } : null,
     notice: lobby.notice,
   };
 }
@@ -248,6 +252,7 @@ function roll(lobby, notice) {
   const pick = games[Math.floor(Math.random() * games.length)];
   lobby.game = { ...pick };
   lobby.round = 1;
+  lobby.gameFinished = false;
   if (!pick.name && pick.appid) {
     fetchAppName(pick.appid).then(name => {
       if (name && lobby.game?.appid === pick.appid) { lobby.game.name = name; broadcast(lobby); }
@@ -261,21 +266,44 @@ function startPlay(lobby) {
   lobby.endsAt = Date.now() + PLAY_MS;
   lobby.timer = setTimeout(() => {
     setPhase(lobby, 'continue');
+    if (!lobby.gameFinished) {
+      // A game counts once toward veto recharge, however many extra rounds it gets
+      lobby.gameFinished = true;
+      for (const m of voters(lobby)) {
+        if (!m.veto && ++m.vetoGames >= VETO_RECHARGE_GAMES) { m.veto = true; m.vetoGames = 0; }
+      }
+    }
     broadcast(lobby);
   }, PLAY_MS);
 }
 
+// roll (supports X players?) -> veto (anyone want to veto?) -> play
+// continue (another round?) -> play
 function checkVotes(lobby) {
-  if (!['roll', 'continue'].includes(lobby.phase)) return;
+  if (!['roll', 'veto', 'continue'].includes(lobby.phase)) return;
   const needed = voters(lobby);
-  if (needed.length && needed.every(m => lobby.votes.has(m.clientId))) {
-    if (lobby.phase === 'continue') lobby.round++;
-    startPlay(lobby);
+  if (!needed.length || !needed.every(m => lobby.votes.has(m.clientId))) return;
+  if (lobby.phase === 'roll' && needed.some(m => m.veto)) {
+    // Everyone, veto or not, has to answer the veto prompt, so nobody can tell who has one
+    setPhase(lobby, 'veto');
+    return;
   }
+  if (lobby.phase === 'continue') lobby.round++;
+  startPlay(lobby);
+}
+
+function useVeto(lobby, member) {
+  if (lobby.phase !== 'veto') throw new UserError('You can only veto a game right after it is picked.');
+  if (!member.veto) throw new UserError('You have already used your veto.');
+  member.veto = false;
+  member.vetoGames = 0;
+  lobby.excluded.add(gameKey(lobby.game));
+  roll(lobby, 'Someone used their veto! Rolled a new game.');
 }
 
 function vote(lobby, clientId, yes) {
-  if (!['roll', 'continue'].includes(lobby.phase)) throw new UserError('There is nothing to vote on right now.');
+  if (!['roll', 'veto', 'continue'].includes(lobby.phase)) throw new UserError('There is nothing to vote on right now.');
+  if (lobby.phase === 'veto' && !yes) throw new UserError('Use the veto button to veto.');
   if (yes) {
     lobby.votes.add(clientId);
     checkVotes(lobby);
@@ -391,7 +419,7 @@ app.post('/api/lobbies/:code/:action', wrap(async (req, res) => {
       requireRoom();
       const player = await buildPlayer(req, req.body, `Player ${lobby.members.length + 1}`, true);
       if (me()) break; // double click while we were waiting on Steam
-      lobby.members.push({ ...player, clientId, local: false, online: lobby.conns.has(clientId) });
+      lobby.members.push({ ...player, clientId, local: false, online: lobby.conns.has(clientId), veto: true, vetoGames: 0 });
       if (!lobby.hostClientId) lobby.hostClientId = clientId;
       membersChanged(lobby);
       break;
@@ -422,6 +450,10 @@ app.post('/api/lobbies/:code/:action', wrap(async (req, res) => {
     case 'vote':
       if (!me()) throw new UserError('Join the lobby to vote.');
       vote(lobby, clientId, req.body.yes === true);
+      break;
+    case 'veto':
+      if (!me() || me().local) throw new UserError('Join the lobby to veto.');
+      useVeto(lobby, me());
       break;
     case 'reroll':
       requireHost();
